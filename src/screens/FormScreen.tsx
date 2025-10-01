@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Button,
@@ -21,11 +21,14 @@ const validationSchema = Yup.object().shape({
   amount: Yup.number().required('Amount is required'),
   currency: Yup.string().required('Currency is required'),
 });
+const generateUniqueRefNo = () => {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+};
 
 const createOrderApi = async (formData) => {
   try {
     const response = await axios.post(
-      'http://103.205.142.183:9081/v1/orders/create',
+      'https://beta.payment.v2stech.com/v1/orders/create',
       formData,
       {
         headers: {
@@ -44,21 +47,29 @@ const createOrderApi = async (formData) => {
 
 const FormScreen = () => {
   const [webUrl, setWebUrl] = useState('');
+  const [uniqueRefNo, setUniqueRefNo] = useState(() => generateUniqueRefNo());
+  const formikRef = useRef(null);
 
   const mutation = useMutation(createOrderApi, {
-    onSuccess: (data) => {
-      setWebUrl(`http://103.205.142.183:9081${data?.redirectUrl}`);
-    },
     onError: (error) => {
       console.log('Error:', error);
       alert('Something went wrong!');
     },
   });
 
+  // Called when user closes the PaymentWebView
   const handlePaymentClose = (params) => {
     console.log('Payment Result:', params);
-    setWebUrl(''); // close WebView
-    alert(`Payment completed with status: ${params.status || 'unknown'}`);
+    setWebUrl(''); // close WebView (hide it)
+
+    // Generate new uniqueRefNo and set it in both state and Formik
+    const newRef = generateUniqueRefNo();
+    setUniqueRefNo(newRef);
+    if (formikRef.current && typeof formikRef.current.setFieldValue === 'function') {
+      formikRef.current.setFieldValue('uniqueRefNo', newRef);
+    }
+
+    alert(`Payment completed with status: ${params?.status || 'unknown'}`);
   };
 
   // Render PaymentWebView if webUrl exists
@@ -68,15 +79,32 @@ const FormScreen = () => {
 
   return (
     <Formik
+      innerRef={formikRef} 
       initialValues={{
         merchantId: '1',
-        uniqueRefNo: '8',
+        uniqueRefNo: uniqueRefNo,
         amount: '500',
         currency: 'INR',
         returnUrl: 'https://www.google.com/',
       }}
       validationSchema={validationSchema}
-      onSubmit={(values) => mutation.mutate(values)}
+      onSubmit={(values, formikHelpers) => {
+        // call the API via react-query
+        mutation.mutate(values, {
+          onSuccess: (data) => {
+            setWebUrl(`https://beta.payment.v2stech.com${data?.redirectUrl}`);
+
+            const newRef = generateUniqueRefNo();
+            setUniqueRefNo(newRef);
+
+            if (formikRef.current && typeof formikRef.current.setFieldValue === 'function') {
+              formikRef.current.setFieldValue('uniqueRefNo', newRef);
+            } else {
+              formikHelpers.setFieldValue('uniqueRefNo', newRef);
+            }
+          },
+        });
+      }}
     >
       {({ handleChange, handleBlur, handleSubmit, setFieldValue, values, errors, touched }) => (
         <ScrollView contentContainerStyle={styles.container}>
